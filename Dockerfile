@@ -55,7 +55,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 WORKDIR /app
 
 COPY --from=builder /wheels /wheels
-COPY requirements-playwright.txt ./
+COPY requirements.txt requirements-playwright.txt ./
 RUN python -m pip install --no-cache-dir --no-index --find-links=/wheels -r requirements-playwright.txt \
   && rm -rf /wheels
 
