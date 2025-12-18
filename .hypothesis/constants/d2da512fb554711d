@@ -1,0 +1,4 @@
+# file: C:\Users\OneDrive\workplace\nodeseek-bot\nodeseek_bot\crawler\errors.py
+# hypothesis_version: 6.148.7
+
+['ANTIBOT', 'HTTP_ERROR', 'LOGIN_REQUIRED', 'PARSE_FAIL', 'TIMEOUT', 'UNKNOWN']

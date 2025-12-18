@@ -1,0 +1,4 @@
+# file: C:\Users\OneDrive\workplace\nodeseek-bot\nodeseek_bot\storage\db.py
+# hypothesis_version: 6.148.7
+
+[' LIMIT ?', ',', '?', 'FAILED', 'FETCHED', 'FULLTEXT_BROWSER', 'FULLTEXT_HTTP', 'IGNORED', 'NEW', 'NOTIFIED', 'RSS_ONLY', 'SCORED', 'SUMMARIZED', '[]', 'actions_json', 'ai_summaries', 'content_hash', 'content_html', 'content_len', 'content_text', 'contents', 'decision', 'explain_json', 'fetched_at', 'id', 'image_summaries_json', 'image_urls_json', 'key_points_json', 'label', 'model', 'n', 'prompt_version', 'score_total', 'source_confidence', 'summary_text', 'token_in', 'token_out', 'useful', 'useless']

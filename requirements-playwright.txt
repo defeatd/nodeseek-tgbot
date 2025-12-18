@@ -1,2 +1,5 @@
+# Playwright dependencies for browser-based fetching
+# This file extends the base requirements and adds Playwright support
+
 -r requirements.txt
-playwright==1.49.1
+playwright>=1.49.0,<2.0.0

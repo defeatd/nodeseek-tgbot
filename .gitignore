@@ -4,7 +4,6 @@ __pycache__/
 *.pyc
 .venv/
 venv/
-.env.*
 logs/
 data/
 playwright/.cache/

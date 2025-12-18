@@ -2,7 +2,7 @@ services:
   nodeseek-bot:
     build:
       context: .
-    image: nodeseek-bot:alpine
+    image: nodeseek-bot:debian
     restart: unless-stopped
 
     # 推荐：用 env_file 管理配置；不要提交真实 .env
@@ -16,8 +16,8 @@ services:
     environment:
       # 容器默认对外暴露 metrics
       METRICS_BIND: "0.0.0.0"
-      # Alpine 镜像不包含 Playwright
-      ALLOW_BROWSER_FALLBACK: "false"
+      # Debian 镜像包含 Playwright，默认启用 browser fallback
+      ALLOW_BROWSER_FALLBACK: "true"
 
     volumes:
       - ./data:/app/data

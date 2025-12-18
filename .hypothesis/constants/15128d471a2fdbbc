@@ -1,0 +1,4 @@
+# file: C:\Users\OneDrive\workplace\nodeseek-bot\nodeseek_bot\utils.py
+# hypothesis_version: 6.148.7
+
+['(Cookie:\\s*)[^\\r\\n]+', '(\\w+=[^;,\\s]+)', '=', '[ \\t\\f\\v]+', '\\1[REDACTED]', '\\1[REDACTED]\\2', '\\n{3,}', 'ignore', 'utf-8', 'utm_', '…']

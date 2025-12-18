@@ -17,6 +17,7 @@ class CompiledRules:
     length_rules: dict
     signals: dict
     block_title_regex: list[re.Pattern]
+    penalty_patterns: dict[str, list[str]]
 
 
 _DEFAULT_EMPTY = {
@@ -24,6 +25,12 @@ _DEFAULT_EMPTY = {
     "blacklist": [],
     "topics": {},
     "trash": [],
+}
+
+_DEFAULT_PENALTY_PATTERNS = {
+    "clickbait": ["震惊", "必看", "不看后悔", "速看", "重磅"],
+    "emotional_or_quarrel": ["对线", "别杠", "喷", "垃圾", "傻", "滚", "引战"],
+    "repost_hint": ["转载", "搬运", "转发"],
 }
 
 
@@ -56,6 +63,12 @@ class RuleEngine:
         signals = rules.get("signals", {})
         block_title_regex = _compile_patterns((rules.get("block_title_regex") or []))
 
+        # Load penalty_patterns from config with fallback to defaults
+        config_patterns = rules.get("penalty_patterns", {}) or {}
+        penalty_patterns: dict[str, list[str]] = {}
+        for key, default_list in _DEFAULT_PENALTY_PATTERNS.items():
+            penalty_patterns[key] = config_patterns.get(key, default_list) or default_list
+
         return CompiledRules(
             raw=rules,
             score_threshold=score_threshold,
@@ -66,6 +79,7 @@ class RuleEngine:
             length_rules=length_rules,
             signals=signals,
             block_title_regex=block_title_regex,
+            penalty_patterns=penalty_patterns,
         )
 
     def score(self, title: str, text: str, source_confidence: str) -> ScoreResult:
@@ -163,17 +177,23 @@ class RuleEngine:
             raw_score += p
             contributions.append({"name": "penalty.pure_help_no_context", "score": p, "reason": "help/trash keywords"})
 
-        if re.search(r"(震惊|必看|不看后悔|速看|重磅)", title):
+        # Clickbait patterns (check title only)
+        clickbait_patterns = c.penalty_patterns.get("clickbait", [])
+        if any(pat in title for pat in clickbait_patterns):
             p = float(penalties.get("clickbait", -8))
             raw_score += p
             contributions.append({"name": "penalty.clickbait", "score": p, "reason": "title pattern"})
 
-        if re.search(r"(对线|别杠|喷|垃圾|傻|滚|引战)", hay):
+        # Emotional/quarrel patterns (check full text)
+        emotional_patterns = c.penalty_patterns.get("emotional_or_quarrel", [])
+        if any(pat.casefold() in hay for pat in emotional_patterns):
             p = float(penalties.get("emotional_or_quarrel", -10))
             raw_score += p
             contributions.append({"name": "penalty.emotional_or_quarrel", "score": p, "reason": "emotional words"})
 
-        if re.search(r"(转载|搬运|转发)", hay):
+        # Repost hint patterns (check full text)
+        repost_patterns = c.penalty_patterns.get("repost_hint", [])
+        if any(pat.casefold() in hay for pat in repost_patterns):
             p = float(penalties.get("repeated_or_repost_hint", -6))
             raw_score += p
             contributions.append({"name": "penalty.repost", "score": p, "reason": "repost hint"})

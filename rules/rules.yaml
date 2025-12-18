@@ -139,5 +139,25 @@ length_rules:
   very_short_chars: 80
   long_chars_bonus_threshold: 1200
 
+penalty_patterns:
+  clickbait:
+    - 震惊
+    - 必看
+    - 不看后悔
+    - 速看
+    - 重磅
+  emotional_or_quarrel:
+    - 对线
+    - 别杠
+    - 喷
+    - 垃圾
+    - 傻
+    - 滚
+    - 引战
+  repost_hint:
+    - 转载
+    - 搬运
+    - 转发
+
 controls:
   max_rules_applied: 50

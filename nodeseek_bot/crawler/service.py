@@ -6,10 +6,20 @@ import time
 from nodeseek_bot.crawler.errors import FetchError, ERROR_ANTIBOT, ERROR_LOGIN_REQUIRED, ERROR_UNKNOWN
 from nodeseek_bot.storage.db import CONF_RSS_ONLY
 from nodeseek_bot.storage.types import ContentResult, FetchAttempt
-from nodeseek_bot.utils import now_utc, sha256_hex
+from nodeseek_bot.utils import now_utc, sha256_hex, redact_cookies
 
 
 logger = logging.getLogger(__name__)
+
+
+def _redact_detail(detail: str) -> str:
+    """Redact sensitive information from error details."""
+    detail = detail.strip()
+    # Redact any cookie values that might be in the error message
+    detail = redact_cookies(detail)
+    if len(detail) > 240:
+        detail = detail[:240] + "…"
+    return detail
 
 
 class FulltextDisabledState:
@@ -81,9 +91,17 @@ class CrawlerService:
         This method should *not* raise for common fetch/login/antibot failures.
         It returns RSS_ONLY content with attempts recorded, and may disable fulltext
         automatically when antibot/login-required is detected.
+        
+        Fallback logic:
+        - On login-required from HTTP: try browser fallback (with Cookie injection)
+        - On antibot from HTTP: try browser fallback
+        - On antibot from browser: disable fulltext forever
+        - On login-required from browser: backoff for configured seconds
         """
 
         attempts: list[FetchAttempt] = []
+        should_try_browser = False
+        http_error: FetchError | None = None
 
         if self._disabled.is_disabled():
             return self._rss_only(rss_fallback_text), attempts
@@ -103,6 +121,7 @@ class CrawlerService:
             )
             return result, attempts
         except FetchError as e:
+            http_error = e
             attempts.append(
                 FetchAttempt(
                     method="HTTP",
@@ -114,18 +133,22 @@ class CrawlerService:
                 )
             )
 
-            if e.error_type == ERROR_ANTIBOT and self._stop_on_antibot:
-                # Safer: stop fulltext until manual re-enable.
-                self._disabled.disable_forever()
-                return self._rss_only(rss_fallback_text), attempts
+            # Determine if we should try browser fallback
+            if e.error_type == ERROR_LOGIN_REQUIRED:
+                # Login-required: try browser fallback with Cookie injection
+                # Browser can handle authenticated sessions better
+                should_try_browser = True
+                logger.debug("HTTP fetch got login-required, will try browser fallback")
+            elif e.error_type == ERROR_ANTIBOT:
+                # Antibot: try browser fallback (may handle JS challenges)
+                should_try_browser = True
+                logger.debug("HTTP fetch got antibot, will try browser fallback")
+            else:
+                # Other errors (timeout, HTTP errors): also try browser
+                should_try_browser = True
 
-            if e.error_type == ERROR_LOGIN_REQUIRED and self._stop_on_antibot:
-                # Cookie expired / permission issue: backoff for a while.
-                self._disabled.disable_for_seconds(self._login_backoff_seconds)
-                return self._rss_only(rss_fallback_text), attempts
-
-        # 2) Browser fallback (only for non-login/antibot cases)
-        if self._allow_browser and self._browser is not None:
+        # 2) Browser fallback
+        if should_try_browser and self._allow_browser and self._browser is not None:
             try:
                 result, meta = await self._browser.fetch(url)
                 attempts.append(
@@ -151,11 +174,16 @@ class CrawlerService:
                     )
                 )
 
+                # Browser also failed - now apply disable logic
                 if e.error_type == ERROR_ANTIBOT and self._stop_on_antibot:
+                    # Antibot detected even with browser: disable fulltext
+                    logger.warning("Browser fallback also got antibot, disabling fulltext")
                     self._disabled.disable_forever()
                     return self._rss_only(rss_fallback_text), attempts
 
                 if e.error_type == ERROR_LOGIN_REQUIRED and self._stop_on_antibot:
+                    # Login-required even with browser Cookie: backoff
+                    logger.warning("Browser fallback also got login-required, backing off")
                     self._disabled.disable_for_seconds(self._login_backoff_seconds)
                     return self._rss_only(rss_fallback_text), attempts
             except Exception as e:
@@ -165,10 +193,14 @@ class CrawlerService:
                         ok=False,
                         http_status=None,
                         error_type=ERROR_UNKNOWN,
-                        error_detail=str(e)[:240],
+                        error_detail=_redact_detail(str(e)),
                         duration_ms=None,
                     )
                 )
+        elif not should_try_browser:
+            # HTTP succeeded or we shouldn't try browser - this path shouldn't be reached
+            # since HTTP success returns early, but handle edge cases
+            pass
 
         return self._rss_only(rss_fallback_text), attempts
 

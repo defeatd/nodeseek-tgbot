@@ -112,6 +112,9 @@ class Config:
     alert_n_login: int
     alert_n_ai: int
 
+    # Auto-filter
+    auto_filter_min_labels: int
+
     # Logging
     log_level: str
     log_file: str
@@ -179,6 +182,7 @@ def load_config() -> Config:
         alert_n_fetch=_env_int("ALERT_N_FETCH", 5),
         alert_n_login=_env_int("ALERT_N_LOGIN", 3),
         alert_n_ai=_env_int("ALERT_N_AI", 5),
+        auto_filter_min_labels=_env_int("AUTO_FILTER_MIN_LABELS", 100),
         log_level=_env_str("LOG_LEVEL", "INFO"),
         log_file=_env_str("LOG_FILE", ""),
     )

@@ -4,7 +4,8 @@ import asyncio
 import logging
 import random
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from typing import List
 
 from telegram.ext import Application
 
@@ -30,9 +31,6 @@ from nodeseek_bot.crawler.parser import extract_image_urls_from_markdown
 from nodeseek_bot.markdown.html_rich import RichTextConfig, html_to_rich_text
 
 
-_MIN_LABELS_TO_AUTOFILTER = 10000
-
-
 logger = logging.getLogger(__name__)
 
 
@@ -49,6 +47,7 @@ class AppContext:
     html_limiter: MinIntervalLimiter
 
     paused: bool = False
+    _tasks: List[asyncio.Task] = field(default_factory=list)
 
     async def reload_rules(self) -> None:
         rules = load_rules(self.config.rules_path, self.config.rules_overrides_path)
@@ -178,10 +177,9 @@ async def start_background_jobs(application: Application, ctx: AppContext) -> No
 
 
 async def stop_background_jobs(application: Application, ctx: AppContext) -> None:
-    tasks = getattr(ctx, "_tasks", [])
-    for t in tasks:
+    for t in ctx._tasks:
         t.cancel()
-    await asyncio.gather(*tasks, return_exceptions=True)
+    await asyncio.gather(*ctx._tasks, return_exceptions=True)
 
     await ctx.ai.aclose()
     await ctx.crawler.aclose()
@@ -309,11 +307,12 @@ async def _should_deliver(ctx: AppContext, score_total: float, decision: str) ->
     if decision == "BLACKLIST":
         return False
 
+    min_labels = ctx.config.auto_filter_min_labels
     n_labels = await ctx.storage.count_labels()
-    if n_labels < _MIN_LABELS_TO_AUTOFILTER:
+    if n_labels < min_labels:
         return True
 
-    labeled_scores = await ctx.storage.get_labeled_scores(limit=_MIN_LABELS_TO_AUTOFILTER)
+    labeled_scores = await ctx.storage.get_labeled_scores(limit=min_labels)
     threshold = await _compute_best_threshold(labeled_scores)
 
     if threshold == float("inf"):

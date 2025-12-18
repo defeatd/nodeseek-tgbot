@@ -6,6 +6,7 @@ import time
 import httpx
 from tenacity import retry, stop_after_attempt, wait_exponential_jitter, retry_if_exception_type
 
+from nodeseek_bot.crawler.common import process_html, build_content_result
 from nodeseek_bot.crawler.errors import (
     FetchError,
     ERROR_ANTIBOT,
@@ -14,23 +15,19 @@ from nodeseek_bot.crawler.errors import (
     ERROR_TIMEOUT,
     ERROR_UNKNOWN,
 )
-from nodeseek_bot.crawler.parser import (
-    detect_antibot,
-    detect_login_required,
-    extract_image_urls_from_html,
-    extract_main_text,
-)
 from nodeseek_bot.ratelimit import MinIntervalLimiter
-from nodeseek_bot.storage.db import CONF_FULLTEXT_HTTP, CONF_RSS_ONLY
-from nodeseek_bot.storage.types import ContentResult
-from nodeseek_bot.utils import collapse_ws, now_utc, sha256_hex
+from nodeseek_bot.storage.db import CONF_FULLTEXT_HTTP
+from nodeseek_bot.utils import redact_cookies
 
 
 logger = logging.getLogger(__name__)
 
 
 def _redact_detail(detail: str) -> str:
+    """Redact sensitive information from error details."""
     detail = detail.strip()
+    # Redact any cookie values that might be in the error message
+    detail = redact_cookies(detail)
     if len(detail) > 240:
         detail = detail[:240] + "…"
     return detail
@@ -97,34 +94,17 @@ class HttpPostFetcher:
 
         html = resp.text
 
-        if detect_antibot(html):
+        # Use shared HTML processing logic
+        processed = process_html(html, base_url=url)
+
+        if processed.is_antibot:
             raise FetchError(ERROR_ANTIBOT, "antibot/challenge detected")
 
-        if detect_login_required(html):
+        if processed.is_login_required:
             raise FetchError(ERROR_LOGIN_REQUIRED, "login required")
-
-        text = extract_main_text(html)
-        text = collapse_ws(text)
-
-        # Keep raw HTML for richer Markdown-structure reconstruction.
-        content_html = html
-
-        image_urls = extract_image_urls_from_html(html, base_url=url)
-
-        content_hash = sha256_hex(text) if text else None
-        content_len = len(text)
-        fetched_at = now_utc()
 
         duration_ms = int((time.perf_counter() - started) * 1000)
         method_meta["duration_ms"] = duration_ms
 
-        result = ContentResult(
-            content_text=text,
-            content_html=content_html,
-            content_hash=content_hash,
-            content_len=content_len,
-            fetched_at=fetched_at,
-            source_confidence=CONF_FULLTEXT_HTTP,
-            image_urls=image_urls,
-        )
+        result = build_content_result(processed, source_confidence=CONF_FULLTEXT_HTTP)
         return result, method_meta

@@ -1,0 +1,4 @@
+# file: C:\Users\OneDrive\workplace\nodeseek-bot\nodeseek_bot\utils.py
+# hypothesis_version: 6.148.7
+
+['[ \\t\\f\\v]+', '\\n{3,}', 'ignore', 'utf-8', 'utm_', '…']

@@ -2,8 +2,8 @@
 
 面向 Debian 12 的 Nodeseek 新帖聚合 Telegram Bot：RSS 轮询 →（可选）抓全文 → AI 总结 → 规则评分 → 频道推送 + 私聊命令管理。
 
-## Docker 部署（Alpine，本地构建镜像）
-> 适合不想手装 Python/venv 的场景。该镜像基于 Alpine，**不包含 Playwright**（因此不会有浏览器兜底抓全文）。
+## Docker 部署（Debian，内置 Playwright）
+> 适合不想手装 Python/venv 的场景。该镜像基于 Debian (python:3.11-slim-bookworm)，**已内置 Playwright 和 Chromium 浏览器**，支持浏览器兜底抓全文。
 
 1) 准备配置文件
 ```bash
@@ -30,14 +30,25 @@ docker compose down
 chmod -R 777 data logs rules
 docker compose up -d
 ```
-4) 指标/状态
+
+5) 指标/状态
 - Prometheus 指标：`http://127.0.0.1:9108/metrics`
 - 状态文件：容器内 `/app/data/status.json`（compose 默认已把 `./data` 挂载到该目录）
 
-5) 重要说明
-- Alpine 镜像 **不包含 Playwright**，因此 `ALLOW_BROWSER_FALLBACK` 在 compose 里默认设置为 `false`。
+6) 重要说明
+- Debian 镜像 **已内置 Playwright 和 Chromium**，`ALLOW_BROWSER_FALLBACK` 默认为 `true`。
+- 当 HTTP 抓取检测到需要登录时，会自动使用 Playwright 浏览器进行兜底抓取。
 - 如需让 metrics 端口对外可访问：保持 `METRICS_BIND=0.0.0.0`（Dockerfile/compose 已默认设置）。
 - 建议持久化目录：`./data`（sqlite + status）、`./logs`（日志）、`./rules`（规则与 overrides）。
+
+### 环境变量说明
+
+| 变量 | 默认值 | 说明 |
+|------|--------|------|
+| `ALLOW_BROWSER_FALLBACK` | `true` | 是否启用 Playwright 浏览器兜底抓取 |
+| `PLAYWRIGHT_HEADLESS` | `true` | Playwright 是否以无头模式运行 |
+| `PLAYWRIGHT_NAV_TIMEOUT_SECONDS` | `45` | Playwright 页面导航超时（秒） |
+| `AUTO_FILTER_MIN_LABELS` | `100` | 自动过滤所需的最小标签数量 |
 
 ---
 

@@ -7,12 +7,15 @@ import logging
 import mimetypes
 import socket
 from dataclasses import dataclass
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urljoin
 
 import httpx
 
 
 logger = logging.getLogger(__name__)
+
+# Maximum number of HTTP redirects to follow
+MAX_REDIRECTS = 5
 
 
 _DISALLOWED_HOSTS = {
@@ -75,22 +78,95 @@ def _should_send_cookie(hostname: str | None, host_suffixes: list[str]) -> bool:
     return False
 
 
-def _guess_mime_type(url: str, content_type: str | None) -> str:
+# MIME magic byte signatures for common image formats
+_MIME_SIGNATURES: list[tuple[bytes, str]] = [
+    (b'\xff\xd8\xff', 'image/jpeg'),
+    (b'\x89PNG\r\n\x1a\n', 'image/png'),
+    (b'GIF87a', 'image/gif'),
+    (b'GIF89a', 'image/gif'),
+    # WebP: starts with RIFF....WEBP
+    (b'RIFF', 'image/webp'),
+]
+
+
+def _detect_mime_from_bytes(content: bytes) -> str | None:
+    """Detect MIME type from file magic bytes.
+    
+    Supports JPEG, PNG, GIF, and WebP formats.
+    Returns None if format cannot be detected.
+    """
+    if not content:
+        return None
+    
+    for sig, mime in _MIME_SIGNATURES:
+        if content.startswith(sig):
+            # Special handling for WebP: must also contain 'WEBP' at offset 8
+            if mime == 'image/webp':
+                if len(content) >= 12 and content[8:12] == b'WEBP':
+                    return mime
+                continue
+            return mime
+    return None
+
+
+def _guess_mime_type(url: str, content_type: str | None, content: bytes | None = None) -> str:
+    """Enhanced MIME type detection with fallback to magic bytes.
+    
+    Detection order:
+    1. Content-Type header (if valid image type)
+    2. URL extension
+    3. Magic bytes detection (if content provided)
+    4. Fallback to application/octet-stream
+    """
+    # 1. Try Content-Type header
     ct = (content_type or "").split(";")[0].strip().lower()
     if ct.startswith("image/"):
         return ct
 
+    # 2. Try URL extension
     guess, _ = mimetypes.guess_type(url)
     if guess and guess.startswith("image/"):
         return guess
 
-    # Fallback: let the provider decide; still encode as octet-stream.
+    # 3. Try magic bytes detection
+    if content:
+        detected = _detect_mime_from_bytes(content)
+        if detected:
+            return detected
+
+    # 4. Fallback
     return "application/octet-stream"
 
 
 def _to_data_url(mime_type: str, content: bytes) -> str:
     b64 = base64.b64encode(content).decode("ascii")
     return f"data:{mime_type};base64,{b64}"
+
+
+def resolve_image_url(base_url: str, img_url: str) -> str | None:
+    """Resolve an image URL against a base URL.
+    
+    Handles both absolute and relative URLs correctly.
+    Returns None if the result is not a valid http/https URL.
+    """
+    if not img_url:
+        return None
+    
+    img_url = img_url.strip()
+    if not img_url:
+        return None
+    
+    # Use urljoin to handle relative URLs
+    resolved = urljoin(base_url, img_url)
+    
+    # Validate the result
+    parsed = urlparse(resolved)
+    if parsed.scheme not in ("http", "https"):
+        return None
+    if not parsed.netloc:
+        return None
+    
+    return resolved
 
 
 def _resolve_to_ips(hostname: str) -> list[str]:
@@ -161,7 +237,12 @@ async def download_images_as_data_urls(
     total_bytes = 0
     out: list[ImageData] = []
 
-    async with httpx.AsyncClient(timeout=timeout, follow_redirects=True, limits=limits) as client:
+    async with httpx.AsyncClient(
+        timeout=timeout,
+        follow_redirects=True,
+        max_redirects=MAX_REDIRECTS,
+        limits=limits,
+    ) as client:
         async def fetch_one(url: str) -> None:
             nonlocal total_bytes
 
@@ -172,17 +253,21 @@ async def download_images_as_data_urls(
 
             hostname = (parsed.hostname or "").lower()
             if not hostname:
+                logger.debug("image URL has no hostname url=%s", url)
                 return
             if hostname in _DISALLOWED_HOSTS:
+                logger.warning("image download blocked: disallowed host url=%s host=%s", url, hostname)
                 return
 
             if _is_ip_literal(hostname):
                 if _is_private_ip(hostname):
+                    logger.warning("image download blocked: private IP literal url=%s", url)
                     return
             else:
                 # Best-effort DNS defense
                 for ip in _resolve_to_ips(hostname):
                     if _is_private_ip(ip):
+                        logger.warning("image download blocked: hostname resolves to private IP url=%s ip=%s", url, ip)
                         return
 
             headers = {"User-Agent": user_agent}
@@ -193,9 +278,10 @@ async def download_images_as_data_urls(
                 try:
                     resp = await client.get(url, headers=headers)
                     if resp.status_code >= 400:
+                        logger.debug("image download failed url=%s status=%d", url, resp.status_code)
                         return
 
-                    mime_type = _guess_mime_type(url, resp.headers.get("Content-Type"))
+                    content_type_header = resp.headers.get("Content-Type")
 
                     # Stream to enforce byte limits.
                     buf = bytearray()
@@ -204,15 +290,21 @@ async def download_images_as_data_urls(
                             continue
 
                         if len(buf) + len(chunk) > int(max_bytes_per_image):
+                            logger.debug("image exceeds per-image byte limit url=%s limit=%d", url, max_bytes_per_image)
                             return
                         if total_bytes + len(buf) + len(chunk) > int(max_total_bytes):
+                            logger.debug("image download would exceed total byte limit url=%s limit=%d", url, max_total_bytes)
                             return
 
                         buf.extend(chunk)
 
                     content = bytes(buf)
                     if not content:
+                        logger.debug("image download returned empty content url=%s", url)
                         return
+
+                    # Detect MIME type with magic bytes fallback
+                    mime_type = _guess_mime_type(url, content_type_header, content)
 
                     # Update total after successful download
                     total_bytes += len(content)
@@ -225,6 +317,13 @@ async def download_images_as_data_urls(
                             size_bytes=len(content),
                         )
                     )
+                    logger.debug("image downloaded successfully url=%s size=%d mime=%s", url, len(content), mime_type)
+                except httpx.TooManyRedirects:
+                    logger.debug("image download exceeded redirect limit url=%s max_redirects=%d", url, MAX_REDIRECTS)
+                    return
+                except httpx.TimeoutException:
+                    logger.debug("image download timed out url=%s", url)
+                    return
                 except Exception as e:
                     logger.debug("image download failed url=%s err=%s", url, e)
                     return
