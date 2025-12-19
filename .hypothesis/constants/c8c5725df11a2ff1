@@ -1,0 +1,4 @@
+# file: C:\Users\OneDrive\workplace\nodeseek-bot\nodeseek_bot\crawler\browser_fetcher.py
+# hypothesis_version: 6.148.7
+
+[240, 1000, 1080, 1920, '--disable-infobars', '--no-sandbox', '--start-maximized', 'Asia/Shanghai', 'BROWSER', 'Cookie', 'Timeout', 'domcontentloaded', 'duration_ms', 'height', 'http', 'http_status', 'https', 'login required', 'method', 'timeout', 'width', 'zh-CN', '…']

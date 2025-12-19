@@ -1,0 +1,4 @@
+# file: C:\Users\OneDrive\workplace\nodeseek-bot\nodeseek_bot\ai\client.py
+# hypothesis_version: 6.148.7
+
+[0.0, 0.2, 1.0, 2.0, 20.0, 220, 400, 429, 500, 700, 900, 1000, 2000, ' | ', '/', '/v1/chat/completions', '/v1/responses', 'Authorization', 'Content-Type', '\\{[\\s\\S]*\\}', 'actions', 'ai request failed', 'application/json', 'choices', 'completion_tokens', 'content', 'delta', 'image', 'image_summaries', 'image_url', 'images', 'input', 'input_tokens', 'json_object', 'key_points', 'max_output_tokens', 'max_tokens', 'message', 'messages', 'model', 'multimodal', 'output', 'output_text', 'output_tokens', 'points', 'prompt_tokens', 'response_format', 'role', 'summary', 'system', 'temperature', 'text', 'todos', 'type', 'unknown', 'url', 'usage', 'user', 'v1-image-zh', 'v2-short-zh-longtext', 'vision', '可操作：', '要点：']

@@ -66,3 +66,12 @@ class ScoreResult:
     score_total: float
     decision: str
     explain: dict
+
+
+@dataclass(frozen=True)
+class ImageDownloadStats:
+    """Statistics for image download operations."""
+    total_requested: int      # Number of images requested for download
+    successful: int           # Number of successfully downloaded images
+    failed_urls: list[str]    # URLs that failed to download
+    failed_reasons: list[str] # Reasons for each failure

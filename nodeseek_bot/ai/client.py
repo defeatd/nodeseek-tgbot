@@ -159,13 +159,26 @@ class OpenAICompatClient:
         """Summarize images (data URLs) and return bullet-like lines.
 
         Uses chat-completions multi-part message content (text + image_url).
+        Returns empty list if:
+        - API credentials are not configured
+        - No valid images provided
+        - API call fails
         """
-        if not self._cfg.base_url or not self._cfg.api_key or not self._cfg.model:
+        # Check API configuration (Requirements 3.2)
+        if not self._cfg.base_url or not self._cfg.api_key:
+            logger.warning("image summarization skipped: AI_API_KEY or AI_BASE_URL not configured")
+            return []
+        
+        if not self._cfg.model:
+            logger.warning("image summarization skipped: AI_MODEL not configured")
             return []
 
         images = [x.strip() for x in (image_data_urls or []) if (x or "").strip()]
         if not images:
+            logger.debug("image summarization skipped: no valid images provided")
             return []
+
+        logger.info("image summarization: processing %d images with model=%s", len(images), self._cfg.model)
 
         system = (
             "你是一个中文图片内容识别与总结助手。\n"
@@ -194,11 +207,35 @@ class OpenAICompatClient:
         }
 
         try:
-            payload_with_format = dict(payload)
-            payload_with_format["response_format"] = {"type": "json_object"}
-            data = await self._post("/v1/chat/completions", payload_with_format)
-        except httpx.HTTPStatusError:
-            data = await self._post("/v1/chat/completions", payload)
+            try:
+                payload_with_format = dict(payload)
+                payload_with_format["response_format"] = {"type": "json_object"}
+                data = await self._post("/v1/chat/completions", payload_with_format)
+            except httpx.HTTPStatusError as e:
+                # Some models don't support response_format, retry without it
+                logger.debug("image summarization: retrying without response_format, status=%s", e.response.status_code if e.response else "unknown")
+                data = await self._post("/v1/chat/completions", payload)
+        except httpx.HTTPStatusError as e:
+            status = e.response.status_code if e.response else "unknown"
+            # Check for vision capability issues (Requirements 2.2, 3.1)
+            error_msg = str(e).lower()
+            if status == 400 or "vision" in error_msg or "image" in error_msg or "multimodal" in error_msg:
+                logger.warning(
+                    "image summarization failed: model=%s may not support vision capability, status=%s err=%s",
+                    self._cfg.model, status, str(e)
+                )
+            else:
+                logger.warning(
+                    "image summarization failed: API error model=%s status=%s err=%s",
+                    self._cfg.model, status, str(e)
+                )
+            return []
+        except Exception as e:
+            logger.warning(
+                "image summarization failed: model=%s err=%s",
+                self._cfg.model, str(e)
+            )
+            return []
 
         content = (
             (((data.get("choices") or [{}])[0]).get("message") or {}).get("content")
@@ -210,7 +247,15 @@ class OpenAICompatClient:
         items = payload_obj.get("image_summaries") or payload_obj.get("images") or []
         if isinstance(items, str):
             items = [x.strip() for x in items.split("\n") if x.strip()]
-        return [str(x).strip() for x in (items or []) if str(x).strip()][:10]
+        
+        result = [str(x).strip() for x in (items or []) if str(x).strip()][:10]
+        
+        if result:
+            logger.info("image summarization complete: %d summaries extracted", len(result))
+        else:
+            logger.warning("image summarization: no summaries extracted from response")
+        
+        return result
 
     async def _summarize_once(self, system: str, user: str) -> SummaryResult:
         if self._cfg.prefer_chat_completions:

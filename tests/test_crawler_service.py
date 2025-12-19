@@ -372,9 +372,13 @@ async def test_playwright_fetcher_injects_cookie_header():
     mock_page = AsyncMock()
     mock_page.content.return_value = "<html><body><p>Test content</p></body></html>"
     
-    # Create mock browser
+    # Create mock context that returns the mock page
+    mock_context = AsyncMock()
+    mock_context.new_page.return_value = mock_page
+    
+    # Create mock browser that returns the mock context
     mock_browser = AsyncMock()
-    mock_browser.new_page.return_value = mock_page
+    mock_browser.new_context.return_value = mock_context
     
     # Inject mock browser
     fetcher._browser = mock_browser
@@ -414,9 +418,13 @@ async def test_playwright_fetcher_skips_empty_cookie():
     mock_page = AsyncMock()
     mock_page.content.return_value = "<html><body><p>Test content</p></body></html>"
     
-    # Create mock browser
+    # Create mock context that returns the mock page
+    mock_context = AsyncMock()
+    mock_context.new_page.return_value = mock_page
+    
+    # Create mock browser that returns the mock context
     mock_browser = AsyncMock()
-    mock_browser.new_page.return_value = mock_page
+    mock_browser.new_context.return_value = mock_context
     
     # Inject mock browser
     fetcher._browser = mock_browser

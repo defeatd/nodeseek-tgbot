@@ -15,7 +15,7 @@ from nodeseek_bot.crawler.errors import ERROR_LOGIN_REQUIRED
 from nodeseek_bot.crawler.browser_fetcher import PlaywrightPostFetcher
 from nodeseek_bot.crawler.http_fetcher import HttpPostFetcher
 from nodeseek_bot.crawler.service import CrawlerService
-from nodeseek_bot.media.images import download_images_as_data_urls
+from nodeseek_bot.media.images import download_images_with_stats
 from nodeseek_bot.metrics.metrics import Metrics, RuntimeStats, write_status_json
 from nodeseek_bot.ratelimit import MinIntervalLimiter
 from nodeseek_bot.rss.async_poller import AsyncRssPoller
@@ -419,14 +419,21 @@ async def process_one(application: Application, ctx: AppContext) -> None:
                     if not image_urls:
                         # RSS summary may contain HTML/Markdown with images
                         image_urls = extract_image_urls_from_markdown(post.rss_summary or "", base_url=post.url)
+                        if image_urls:
+                            logger.info("image extraction: found %d images from RSS/markdown post_id=%s", len(image_urls), post_id)
+                        else:
+                            logger.debug("image extraction: no images in RSS/markdown post_id=%s", post_id)
 
-                    if image_urls:
+                    if not image_urls:
+                        logger.debug("image processing: no images found post_id=%s", post_id)
+                    else:
+                        logger.info("image processing: found %d image URLs post_id=%s", len(image_urls), post_id)
                         suffixes = [
                             s.strip()
                             for s in (ctx.config.image_cookie_host_suffixes or "").split(",")
                             if s.strip()
                         ]
-                        images = await download_images_as_data_urls(
+                        images, download_stats = await download_images_with_stats(
                             image_urls,
                             cookie_header=ctx.config.nodeseek_cookie,
                             user_agent=ctx.config.user_agent,
@@ -437,9 +444,27 @@ async def process_one(application: Application, ctx: AppContext) -> None:
                             concurrency=ctx.config.image_concurrency,
                             cookie_host_suffixes=suffixes,
                         )
+                        
+                        # Log download statistics (Requirements 2.1, 2.4)
+                        logger.info(
+                            "image download stats: requested=%d successful=%d failed=%d post_id=%s",
+                            download_stats.total_requested,
+                            download_stats.successful,
+                            len(download_stats.failed_urls),
+                            post_id
+                        )
+                        if download_stats.failed_urls:
+                            for url, reason in zip(download_stats.failed_urls, download_stats.failed_reasons):
+                                logger.warning("image download failed: url=%s reason=%s post_id=%s", url, reason, post_id)
+                        
                         data_urls = [x.data_url for x in images]
                         if data_urls:
+                            logger.info("image vision: sending %d images to AI post_id=%s", len(data_urls), post_id)
                             img_summaries = await ctx.ai.summarize_images(post.title, post.url, data_urls)
+                            if img_summaries:
+                                logger.info("image vision: received %d summaries post_id=%s", len(img_summaries), post_id)
+                            else:
+                                logger.warning("image vision: no summaries returned from AI post_id=%s", post_id)
                             summary = SummaryResult(
                                 model=summary.model,
                                 prompt_version=summary.prompt_version,
@@ -450,6 +475,8 @@ async def process_one(application: Application, ctx: AppContext) -> None:
                                 token_in=summary.token_in,
                                 token_out=summary.token_out,
                             )
+                        else:
+                            logger.warning("image processing: all %d downloads failed post_id=%s", download_stats.total_requested, post_id)
                 except Exception as e:
                     logger.warning("image summarize failed post_id=%s err=%s", post_id, e)
 

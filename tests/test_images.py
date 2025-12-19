@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from urllib.parse import urlparse
 
+import pytest
 from hypothesis import given, settings, assume
 from hypothesis import strategies as st
 
@@ -15,7 +16,104 @@ from nodeseek_bot.media.images import (
     _guess_mime_type,
     _should_send_cookie,
     MAX_REDIRECTS,
+    download_images_with_stats,
 )
+
+
+# ============================================================================
+# Property 1: Image count limiting
+# ============================================================================
+
+@pytest.mark.asyncio
+@settings(max_examples=100, deadline=None)
+@given(
+    url_count=st.integers(min_value=0, max_value=25),
+    max_count=st.integers(min_value=1, max_value=15),
+)
+async def test_image_count_limiting(url_count: int, max_count: int):
+    """
+    **Feature: image-content-recognition, Property 1: Image count limiting**
+    **Validates: Requirements 1.4**
+    
+    Property: For any list of image URLs with length N, the download function
+    SHALL process at most max_count images, returning min(N, max_count) results
+    in the stats.total_requested field.
+    """
+    # Generate fake URLs (they won't actually download, but we test the limiting logic)
+    urls = [f"https://invalid-test-host-{i}.invalid/image{i}.png" for i in range(url_count)]
+    
+    images, stats = await download_images_with_stats(
+        urls,
+        cookie_header="",
+        user_agent="test-agent",
+        timeout_seconds=2,
+        max_count=max_count,
+        max_bytes_per_image=1_000_000,
+        max_total_bytes=5_000_000,
+        concurrency=2,
+        cookie_host_suffixes=[],
+    )
+    
+    # The total_requested should be min(url_count, max_count)
+    expected_requested = min(url_count, max_count)
+    assert stats.total_requested == expected_requested, \
+        f"Expected total_requested={expected_requested}, got {stats.total_requested}"
+    
+    # Successful count should never exceed total_requested
+    assert stats.successful <= stats.total_requested, \
+        f"Successful ({stats.successful}) should not exceed total_requested ({stats.total_requested})"
+
+
+@pytest.mark.asyncio
+async def test_image_count_limiting_exact_10():
+    """
+    **Feature: image-content-recognition, Property 1: Image count limiting**
+    **Validates: Requirements 1.4**
+    
+    Example test: With default max_count=10, exactly 10 images should be processed.
+    """
+    urls = [f"https://invalid-test-host-{i}.invalid/image{i}.png" for i in range(20)]
+    
+    images, stats = await download_images_with_stats(
+        urls,
+        cookie_header="",
+        user_agent="test-agent",
+        timeout_seconds=2,
+        max_count=10,  # Default limit
+        max_bytes_per_image=1_000_000,
+        max_total_bytes=5_000_000,
+        concurrency=2,
+        cookie_host_suffixes=[],
+    )
+    
+    assert stats.total_requested == 10, f"Expected 10 images to be requested, got {stats.total_requested}"
+
+
+@pytest.mark.asyncio
+async def test_image_count_limiting_deduplication():
+    """
+    **Feature: image-content-recognition, Property 1: Image count limiting**
+    **Validates: Requirements 1.4**
+    
+    Example test: Duplicate URLs should be deduplicated before counting.
+    """
+    # 5 unique URLs, each repeated twice = 10 total, but only 5 unique
+    urls = [f"https://invalid-test-host-{i % 5}.invalid/image{i % 5}.png" for i in range(10)]
+    
+    images, stats = await download_images_with_stats(
+        urls,
+        cookie_header="",
+        user_agent="test-agent",
+        timeout_seconds=2,
+        max_count=10,
+        max_bytes_per_image=1_000_000,
+        max_total_bytes=5_000_000,
+        concurrency=2,
+        cookie_host_suffixes=[],
+    )
+    
+    # Should only request 5 unique URLs
+    assert stats.total_requested == 5, f"Expected 5 unique URLs, got {stats.total_requested}"
 
 
 # ============================================================================
@@ -48,8 +146,8 @@ from nodeseek_bot.media.images import (
 )
 def test_url_resolution_correctness(base_url: str, img_url: str):
     """
-    **Feature: docker-playwright-improvements, Property 4: URL resolution correctness**
-    **Validates: Requirements 3.1**
+    **Feature: image-content-recognition, Property 4: URL resolution correctness**
+    **Validates: Requirements 5.5**
     
     Property: For any base URL and image URL (absolute or relative),
     the resolved URL SHALL be a valid absolute URL with http/https scheme.
@@ -85,8 +183,8 @@ def test_url_resolution_correctness(base_url: str, img_url: str):
 )
 def test_url_resolution_rejects_invalid(base_url: str, invalid_url: str):
     """
-    **Feature: docker-playwright-improvements, Property 4: URL resolution correctness**
-    **Validates: Requirements 3.1**
+    **Feature: image-content-recognition, Property 4: URL resolution correctness**
+    **Validates: Requirements 5.5**
     
     Property: Invalid or non-http(s) URLs should be rejected.
     """
@@ -239,8 +337,6 @@ def test_cookie_suffix_matching(hostname: str, suffix: str):
 # Property 8: Error resilience in batch download
 # ============================================================================
 
-import pytest
-import asyncio
 from nodeseek_bot.media.images import download_images_as_data_urls
 
 
@@ -320,8 +416,8 @@ from nodeseek_bot.crawler.parser import extract_image_urls_from_html
 )
 def test_image_url_extraction_completeness(src_url: str, data_src_url: str, srcset_urls: str, base_url: str):
     """
-    **Feature: docker-playwright-improvements, Property 9: Image URL extraction completeness**
-    **Validates: Requirements 3.6**
+    **Feature: image-content-recognition, Property 2: HTML image extraction completeness**
+    **Validates: Requirements 5.1, 5.2, 5.3**
     
     Property: For any HTML containing img tags with src, data-src, or srcset attributes,
     all image URLs SHALL be extracted.
@@ -372,8 +468,8 @@ def test_image_url_extraction_completeness(src_url: str, data_src_url: str, srcs
 )
 def test_image_url_extraction_multiple_images(img_count: int):
     """
-    **Feature: docker-playwright-improvements, Property 9: Image URL extraction completeness**
-    **Validates: Requirements 3.6**
+    **Feature: image-content-recognition, Property 2: HTML image extraction completeness**
+    **Validates: Requirements 5.1, 5.2, 5.3**
     
     Property: Multiple img tags should all have their URLs extracted.
     """
@@ -528,3 +624,550 @@ def test_mime_detection_priority():
         png_content,  # Content is PNG
     )
     assert result == "image/png", "Magic bytes should be fallback"
+
+
+# ============================================================================
+# Property 3: Markdown image extraction
+# ============================================================================
+
+from nodeseek_bot.crawler.parser import extract_image_urls_from_markdown
+
+
+@settings(max_examples=100)
+@given(
+    img_url=st.sampled_from([
+        "https://example.com/image.png",
+        "/images/test.jpg",
+        "image.gif",
+        "../parent/image.webp",
+    ]),
+    alt_text=st.text(
+        alphabet=st.characters(whitelist_categories=("L", "N", "P", "S"), whitelist_characters=" "),
+        min_size=0,
+        max_size=20,
+    ).filter(lambda x: "]" not in x and "(" not in x),
+    base_url=st.sampled_from([
+        "https://example.com",
+        "https://example.com/path/",
+        "https://www.nodeseek.com/post/123",
+    ]),
+)
+def test_markdown_image_extraction(img_url: str, alt_text: str, base_url: str):
+    """
+    **Feature: image-content-recognition, Property 3: Markdown image extraction**
+    **Validates: Requirements 5.4**
+    
+    Property: For any Markdown text containing image syntax ![alt](url),
+    the extraction function SHALL return the image URL.
+    """
+    markdown = f"Some text before ![{alt_text}]({img_url}) and after"
+    
+    urls = extract_image_urls_from_markdown(markdown, base_url)
+    
+    # Should extract at least one URL
+    assert len(urls) >= 1, f"Should extract image URL from: {markdown}"
+    
+    # The extracted URL should be absolute
+    for url in urls:
+        assert url.startswith("http://") or url.startswith("https://"), \
+            f"Expected absolute URL, got: {url}"
+
+
+@settings(max_examples=100)
+@given(
+    img_count=st.integers(min_value=1, max_value=5),
+)
+def test_markdown_multiple_images(img_count: int):
+    """
+    **Feature: image-content-recognition, Property 3: Markdown image extraction**
+    **Validates: Requirements 5.4**
+    
+    Property: Multiple markdown images should all be extracted.
+    """
+    base_url = "https://example.com"
+    
+    # Build markdown with multiple images
+    images = [f"![Image {i}](https://cdn.example.com/img{i}.png)" for i in range(img_count)]
+    markdown = "Text " + " text ".join(images) + " end"
+    
+    urls = extract_image_urls_from_markdown(markdown, base_url)
+    
+    # Should extract exactly img_count URLs
+    assert len(urls) == img_count, f"Expected {img_count} URLs, got {len(urls)}: {urls}"
+
+
+def test_markdown_with_title():
+    """
+    **Feature: image-content-recognition, Property 3: Markdown image extraction**
+    **Validates: Requirements 5.4**
+    
+    Example test: Markdown images with title attribute should be extracted.
+    """
+    base_url = "https://example.com"
+    markdown = '![Alt text](/images/test.png "Image title")'
+    
+    urls = extract_image_urls_from_markdown(markdown, base_url)
+    
+    assert len(urls) == 1
+    assert urls[0] == "https://example.com/images/test.png"
+
+
+# ============================================================================
+# Property 5 & 6: Config-based skip behavior
+# ============================================================================
+
+from nodeseek_bot.ai.client import OpenAICompatClient, AIConfig
+
+
+# ============================================================================
+# Property 5: Config-based skip (disabled flag)
+# ============================================================================
+
+@pytest.mark.asyncio
+@settings(max_examples=100, deadline=None)
+@given(
+    title=st.text(min_size=1, max_size=50).filter(lambda x: x.strip()),
+    url=st.sampled_from([
+        "https://example.com/post/1",
+        "https://nodeseek.com/post/123",
+        "https://test.org/article",
+    ]),
+    image_count=st.integers(min_value=1, max_value=5),
+)
+async def test_property_config_skip_disabled_flag(title: str, url: str, image_count: int):
+    """
+    **Feature: image-content-recognition, Property 5: Config-based skip (disabled flag)**
+    **Validates: Requirements 3.3**
+    
+    Property: For any configuration where image_summary_enabled is False (simulated by
+    empty API config), the system SHALL not attempt to download or process images.
+    
+    When API credentials are empty, summarize_images SHALL return an empty list
+    regardless of the input images provided.
+    """
+    # Create client with empty config (simulates disabled state)
+    cfg = AIConfig(
+        base_url="",  # Empty = disabled
+        api_key="",
+        model="",
+        timeout_seconds=30,
+        max_retries=2,
+        prefer_chat_completions=True,
+        fallback_to_responses=True,
+        max_input_chars=10000,
+        chunk_chars=5000,
+        chunk_overlap_chars=500,
+    )
+    client = OpenAICompatClient(cfg)
+    
+    # Generate random image data URLs
+    image_data_urls = [
+        f"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAA{i}A=" 
+        for i in range(image_count)
+    ]
+    
+    # Should return empty list without making any API calls
+    result = await client.summarize_images(
+        title=title,
+        url=url,
+        image_data_urls=image_data_urls,
+    )
+    
+    # Property: When disabled, always return empty list
+    assert result == [], f"Should return empty list when API not configured, got {result}"
+    await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_config_skip_disabled_flag_example():
+    """
+    **Feature: image-content-recognition, Property 5: Config-based skip (disabled flag)**
+    **Validates: Requirements 3.3**
+    
+    Example test: Verify disabled config returns empty list.
+    """
+    cfg = AIConfig(
+        base_url="",
+        api_key="",
+        model="",
+        timeout_seconds=30,
+        max_retries=2,
+        prefer_chat_completions=True,
+        fallback_to_responses=True,
+        max_input_chars=10000,
+        chunk_chars=5000,
+        chunk_overlap_chars=500,
+    )
+    client = OpenAICompatClient(cfg)
+    
+    result = await client.summarize_images(
+        title="Test",
+        url="https://example.com",
+        image_data_urls=["data:image/png;base64,iVBORw0KGgo="],
+    )
+    
+    assert result == [], "Should return empty list when API not configured"
+    await client.aclose()
+
+
+# ============================================================================
+# Property 6: Config-based skip (missing credentials)
+# ============================================================================
+
+@pytest.mark.asyncio
+@settings(max_examples=100, deadline=None)
+@given(
+    has_base_url=st.booleans(),
+    has_api_key=st.booleans(),
+    title=st.text(min_size=1, max_size=50).filter(lambda x: x.strip()),
+    image_count=st.integers(min_value=1, max_value=5),
+)
+async def test_property_config_skip_missing_credentials(
+    has_base_url: bool, 
+    has_api_key: bool, 
+    title: str, 
+    image_count: int
+):
+    """
+    **Feature: image-content-recognition, Property 6: Config-based skip (missing credentials)**
+    **Validates: Requirements 3.2**
+    
+    Property: For any configuration where AI_API_KEY or AI_BASE_URL is empty,
+    the image summarization SHALL be skipped and return an empty list.
+    
+    Only when BOTH base_url AND api_key are non-empty should the function
+    potentially make API calls (though it will still fail without a real API).
+    """
+    # Skip the case where both are present (would try to make real API call)
+    assume(not (has_base_url and has_api_key))
+    
+    cfg = AIConfig(
+        base_url="https://api.example.com" if has_base_url else "",
+        api_key="sk-test-key-12345" if has_api_key else "",
+        model="gpt-4-vision",
+        timeout_seconds=30,
+        max_retries=2,
+        prefer_chat_completions=True,
+        fallback_to_responses=True,
+        max_input_chars=10000,
+        chunk_chars=5000,
+        chunk_overlap_chars=500,
+    )
+    client = OpenAICompatClient(cfg)
+    
+    # Generate random image data URLs
+    image_data_urls = [
+        f"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAA{i}A=" 
+        for i in range(image_count)
+    ]
+    
+    result = await client.summarize_images(
+        title=title,
+        url="https://example.com/post/1",
+        image_data_urls=image_data_urls,
+    )
+    
+    # Property: When either credential is missing, always return empty list
+    assert result == [], \
+        f"Should return empty list when credentials missing (base_url={has_base_url}, api_key={has_api_key}), got {result}"
+    await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_config_skip_missing_api_key():
+    """
+    **Feature: image-content-recognition, Property 6: Config-based skip (missing credentials)**
+    **Validates: Requirements 3.2**
+    
+    Example test: Missing API key should skip image summarization.
+    """
+    cfg = AIConfig(
+        base_url="https://api.example.com",
+        api_key="",  # Missing
+        model="gpt-4",
+        timeout_seconds=30,
+        max_retries=2,
+        prefer_chat_completions=True,
+        fallback_to_responses=True,
+        max_input_chars=10000,
+        chunk_chars=5000,
+        chunk_overlap_chars=500,
+    )
+    client = OpenAICompatClient(cfg)
+    
+    result = await client.summarize_images(
+        title="Test",
+        url="https://example.com",
+        image_data_urls=["data:image/png;base64,iVBORw0KGgo="],
+    )
+    assert result == [], "Should return empty list when API key missing"
+    await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_config_skip_missing_base_url():
+    """
+    **Feature: image-content-recognition, Property 6: Config-based skip (missing credentials)**
+    **Validates: Requirements 3.2**
+    
+    Example test: Missing base URL should skip image summarization.
+    """
+    cfg = AIConfig(
+        base_url="",  # Missing
+        api_key="sk-test-key",
+        model="gpt-4",
+        timeout_seconds=30,
+        max_retries=2,
+        prefer_chat_completions=True,
+        fallback_to_responses=True,
+        max_input_chars=10000,
+        chunk_chars=5000,
+        chunk_overlap_chars=500,
+    )
+    client = OpenAICompatClient(cfg)
+    
+    result = await client.summarize_images(
+        title="Test",
+        url="https://example.com",
+        image_data_urls=["data:image/png;base64,iVBORw0KGgo="],
+    )
+    assert result == [], "Should return empty list when base URL missing"
+    await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_property_config_skip_invalid_images_empty():
+    """
+    **Feature: image-content-recognition, Property 6: Config-based skip (missing credentials)**
+    **Validates: Requirements 3.2**
+    
+    Example test: Empty image list should return empty list.
+    """
+    cfg = AIConfig(
+        base_url="https://api.example.com",
+        api_key="sk-test-key",
+        model="gpt-4",
+        timeout_seconds=30,
+        max_retries=2,
+        prefer_chat_completions=True,
+        fallback_to_responses=True,
+        max_input_chars=10000,
+        chunk_chars=5000,
+        chunk_overlap_chars=500,
+    )
+    client = OpenAICompatClient(cfg)
+    
+    # Empty list
+    result = await client.summarize_images(
+        title="Test",
+        url="https://example.com",
+        image_data_urls=[],
+    )
+    assert result == [], "Should return empty list for empty image list"
+    
+    # List with only empty/whitespace strings
+    result = await client.summarize_images(
+        title="Test",
+        url="https://example.com",
+        image_data_urls=["", "  "],
+    )
+    assert result == [], "Should return empty list for whitespace-only images"
+    
+    await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_config_skip_no_images():
+    """
+    **Feature: image-content-recognition, Property 6: Config-based skip (missing credentials)**
+    **Validates: Requirements 3.2**
+    
+    Example test: When no valid images are provided, the function should return empty list.
+    """
+    cfg = AIConfig(
+        base_url="https://api.example.com",
+        api_key="sk-test-key",
+        model="gpt-4",
+        timeout_seconds=30,
+        max_retries=2,
+        prefer_chat_completions=True,
+        fallback_to_responses=True,
+        max_input_chars=10000,
+        chunk_chars=5000,
+        chunk_overlap_chars=500,
+    )
+    client = OpenAICompatClient(cfg)
+    
+    # Empty list
+    result = await client.summarize_images(
+        title="Test",
+        url="https://example.com",
+        image_data_urls=[],
+    )
+    assert result == [], "Should return empty list for empty image list"
+    
+    # List with only empty strings
+    result = await client.summarize_images(
+        title="Test",
+        url="https://example.com",
+        image_data_urls=["", "  ", None],
+    )
+    assert result == [], "Should return empty list for invalid image URLs"
+    
+    await client.aclose()
+
+
+# ============================================================================
+# Property 7: Combined summary rendering
+# ============================================================================
+
+from nodeseek_bot.telegram.render import render_message
+from nodeseek_bot.storage.types import PostRow, SummaryResult, ScoreResult
+
+
+@settings(max_examples=100)
+@given(
+    image_count=st.integers(min_value=1, max_value=10),
+    summary_text=st.text(min_size=1, max_size=100).filter(lambda x: x.strip()),
+)
+def test_combined_summary_rendering(image_count: int, summary_text: str):
+    """
+    **Feature: image-content-recognition, Property 7: Combined summary rendering**
+    **Validates: Requirements 1.2, 4.1**
+    
+    Property: For any SummaryResult with non-empty image_summaries,
+    the rendered message SHALL contain a "图片识别" section with all image summary items.
+    """
+    # Create test data
+    post = PostRow(
+        id=1,
+        guid="test-guid",
+        url="https://example.com/post/1",
+        url_hash="abc123",
+        title="Test Post Title",
+        published_at="2024-01-01T00:00:00Z",
+        rss_summary="Test summary",
+        status="pending",
+        source_confidence="FULLTEXT",
+        created_at="2024-01-01T00:00:00Z",
+        updated_at="2024-01-01T00:00:00Z",
+    )
+    
+    image_summaries = [f"Image {i}: Test content {i}" for i in range(image_count)]
+    
+    summary = SummaryResult(
+        model="test-model",
+        prompt_version="v1",
+        summary_text=summary_text,
+        key_points=["Point 1", "Point 2"],
+        actions=[],
+        image_summaries=image_summaries,
+        token_in=100,
+        token_out=50,
+    )
+    
+    score = ScoreResult(
+        score_total=10.0,
+        decision="DELIVER",
+        explain={},
+    )
+    
+    # Render the message
+    rendered = render_message(post, summary, score)
+    
+    # Should contain the image recognition section
+    assert "图片识别" in rendered, "Rendered message should contain '图片识别' section"
+    
+    # Should contain all image summaries (up to 10)
+    for img_summary in image_summaries[:10]:
+        assert img_summary in rendered, f"Rendered message should contain: {img_summary}"
+
+
+def test_rendering_without_images():
+    """
+    **Feature: image-content-recognition, Property 7: Combined summary rendering**
+    **Validates: Requirements 1.2, 4.1**
+    
+    Example test: When no image summaries exist, the "图片识别" section should not appear.
+    """
+    post = PostRow(
+        id=1,
+        guid="test-guid",
+        url="https://example.com/post/1",
+        url_hash="abc123",
+        title="Test Post Title",
+        published_at="2024-01-01T00:00:00Z",
+        rss_summary="Test summary",
+        status="pending",
+        source_confidence="FULLTEXT",
+        created_at="2024-01-01T00:00:00Z",
+        updated_at="2024-01-01T00:00:00Z",
+    )
+    
+    summary = SummaryResult(
+        model="test-model",
+        prompt_version="v1",
+        summary_text="Test summary text",
+        key_points=["Point 1"],
+        actions=[],
+        image_summaries=[],  # Empty
+        token_in=100,
+        token_out=50,
+    )
+    
+    score = ScoreResult(
+        score_total=10.0,
+        decision="DELIVER",
+        explain={},
+    )
+    
+    rendered = render_message(post, summary, score)
+    
+    # Should NOT contain the image recognition section
+    assert "图片识别" not in rendered, "Rendered message should not contain '图片识别' when no images"
+
+
+def test_rendering_with_special_characters():
+    """
+    **Feature: image-content-recognition, Property 7: Combined summary rendering**
+    **Validates: Requirements 1.2, 4.1**
+    
+    Example test: Image summaries with special HTML characters should be escaped.
+    """
+    post = PostRow(
+        id=1,
+        guid="test-guid",
+        url="https://example.com/post/1",
+        url_hash="abc123",
+        title="Test <script>alert('xss')</script>",
+        published_at="2024-01-01T00:00:00Z",
+        rss_summary="Test summary",
+        status="pending",
+        source_confidence="FULLTEXT",
+        created_at="2024-01-01T00:00:00Z",
+        updated_at="2024-01-01T00:00:00Z",
+    )
+    
+    summary = SummaryResult(
+        model="test-model",
+        prompt_version="v1",
+        summary_text="Test summary",
+        key_points=[],
+        actions=[],
+        image_summaries=["Price: $100 <b>bold</b> & special"],
+        token_in=100,
+        token_out=50,
+    )
+    
+    score = ScoreResult(
+        score_total=10.0,
+        decision="DELIVER",
+        explain={},
+    )
+    
+    rendered = render_message(post, summary, score)
+    
+    # HTML special characters should be escaped
+    assert "<script>" not in rendered, "Script tags should be escaped"
+    assert "&lt;script&gt;" in rendered, "Script tags should be HTML escaped"
+    assert "&amp;" in rendered, "Ampersand should be escaped"

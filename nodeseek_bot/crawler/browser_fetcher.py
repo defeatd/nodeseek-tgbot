@@ -76,7 +76,19 @@ class PlaywrightPostFetcher:
             ) from e
 
         self._playwright = await async_playwright().start()
-        self._browser = await self._playwright.chromium.launch(headless=self._headless)
+        # 使用更真实的浏览器参数来规避检测
+        self._browser = await self._playwright.chromium.launch(
+            headless=self._headless,
+            args=[
+                "--disable-blink-features=AutomationControlled",
+                "--disable-dev-shm-usage",
+                "--no-sandbox",
+                "--disable-setuid-sandbox",
+                "--disable-infobars",
+                "--window-size=1920,1080",
+                "--start-maximized",
+            ]
+        )
 
     async def fetch(self, url: str) -> tuple[ContentResult, dict]:
         # Validate URL scheme before proceeding
@@ -89,7 +101,23 @@ class PlaywrightPostFetcher:
         started = time.perf_counter()
         method_meta: dict = {"method": "BROWSER", "http_status": None}
 
-        page = await self._browser.new_page()
+        # 创建更真实的浏览器上下文
+        context = await self._browser.new_context(
+            viewport={"width": 1920, "height": 1080},
+            user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+            locale="zh-CN",
+            timezone_id="Asia/Shanghai",
+        )
+        
+        page = await context.new_page()
+        
+        # 注入脚本来隐藏自动化特征
+        await page.add_init_script("""
+            Object.defineProperty(navigator, 'webdriver', { get: () => undefined });
+            Object.defineProperty(navigator, 'plugins', { get: () => [1, 2, 3, 4, 5] });
+            Object.defineProperty(navigator, 'languages', { get: () => ['zh-CN', 'zh', 'en'] });
+            window.chrome = { runtime: {} };
+        """)
         
         # Inject Cookie header for authenticated access
         # This is set as extra HTTP headers which will be sent with all requests
@@ -99,15 +127,19 @@ class PlaywrightPostFetcher:
 
         try:
             await page.goto(url, timeout=self._nav_timeout_ms, wait_until="domcontentloaded")
+            # 等待一小段时间模拟真实用户
+            await page.wait_for_timeout(1000)
             html = await page.content()
         except Exception as e:
             await page.close()
+            await context.close()
             detail = _redact_detail(str(e))
             if "Timeout" in detail or "timeout" in detail:
                 raise FetchError(ERROR_TIMEOUT, detail) from e
             raise FetchError(ERROR_UNKNOWN, detail) from e
 
         await page.close()
+        await context.close()
 
         # Use shared HTML processing logic
         processed = process_html(html, base_url=url)
